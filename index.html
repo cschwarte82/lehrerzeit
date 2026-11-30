@@ -262,6 +262,9 @@ input::-webkit-date-and-time-value { text-align: left; }
 .soll > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--bg); min-width: 0; }
 .soll b { font-size: clamp(1.15rem, 5vw, 1.6rem); font-weight: 500; }
 .saldo.plus { color: var(--good); }
+.offtag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .8rem; font-weight: 600; background: color-mix(in srgb, var(--tz3) 22%, transparent); color: var(--ink); white-space: nowrap; }
+.offnote { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--tz3) 14%, transparent); font-size: .92rem; }
+.bars .lbl small { display: block; font-size: .66rem; font-weight: 600; color: var(--ink); background: color-mix(in srgb, var(--tz3) 30%, transparent); border-radius: 6px; padding: 0 3px; text-decoration: none; }
 .saldo.minus { color: var(--danger); }
 .offdays { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 14px; }
 .offdays .row { gap: 6px; }
@@ -555,6 +558,10 @@ input::-webkit-date-and-time-value { text-align: left; }
     { v: 28, items: [
       'Im Stundenplan kannst du hinter einen Block eine Tätigkeit schreiben, z. B. „12:00–13:30 Lernzeit“.',
       'Neu in den Einstellungen: „Automatisch starten nach Stundenplan“. Zu Beginn jedes Blocks läuft die Zeit mit der passenden Tätigkeit, auch wenn du vergessen hast zu starten oder zwischendurch gewechselt hast. Anfangs ausgeschaltet.',
+    ] },
+    { v: 29, items: [
+      'Markierst du heute als krank oder frei, wird eine vom Stundenplan automatisch gestartete Zeit verworfen. Tipp: Freie Tage kannst du in Auswertung → Woche auch im Voraus eintragen, dann startet an dem Tag gar nichts.',
+      'Freie Tage (z. B. krank) sind jetzt überall gekennzeichnet: oben auf Erfassen, in der Tagesansicht, unter den Wochensäulen und in der Liste der Einträge. Was du an so einem Tag arbeitest, siehst du direkt als Plus.',
     ] },
   ];
   const APP_V = CHANGES[CHANGES.length - 1].v;
@@ -929,7 +936,7 @@ input::-webkit-date-and-time-value { text-align: left; }
     for (const [k, list] of groups) {
       if (shown++ >= listDays) break;
       const tot = list.reduce((s, e) => s + e.end - e.start, 0);
-      html += `<section class="day"><div class="day-head"><strong>${fmtDay(k)}</strong><span class="num">${fmtDur(tot)} h</span></div>${list.map(entryHTML).join('')}</section>`;
+      html += `<section class="day"><div class="day-head"><strong>${fmtDay(k)}${isOff(k) && !isHoliday(k) ? ` <span class="offtag">${OFF_REASONS[offReason(k)]}</span>` : ''}</strong><span class="num">${fmtDur(tot)} h</span></div>${list.map(entryHTML).join('')}</section>`;
     }
     if (groups.size > listDays) html += `<button class="btn" id="moreBtn" style="align-self:center">Ältere Einträge anzeigen</button>`;
     html += devicesPanelHTML();
@@ -1002,7 +1009,7 @@ input::-webkit-date-and-time-value { text-align: left; }
     return `<div class="bars" style="--n:${cols.length}">${cols.map(col => `
       <${col.day != null ? `button class="col" data-day="${col.day}" aria-label="${col.label}: Einträge ansehen oder nachtragen"` : 'div class="col"'}><span class="val">${col.total ? fmtDur(col.total) : ''}</span>
       <div class="stack" style="height:${col.total / max * 100}%">${CATS.filter(c => col.byCat[c.id]).map(c => `<i style="display:block;background:${c.color};height:${col.byCat[c.id] / col.total * 100}%"></i>`).join('')}</div>
-      <span class="lbl">${col.label}</span></${col.day != null ? 'button' : 'div'}>`).join('')}</div>`;
+      <span class="lbl">${col.label}${col.off ? `<small>${col.off}</small>` : ''}</span></${col.day != null ? 'button' : 'div'}>`).join('')}</div>`;
   }
 
   // ---------- Soll (Jahresarbeitszeit, verteilt auf Unterrichtswochen) ----------
@@ -1020,6 +1027,9 @@ input::-webkit-date-and-time-value { text-align: left; }
   const OFF_REASONS = { bft: 'Beweglicher Ferientag', feiertag: 'Feiertag', krank: 'Krank', urlaub: 'Sonderurlaub', frei: 'Frei' };
   const offReason = t => { const v = state.offDays && state.offDays[keyOf(t)]; return v ? (OFF_REASONS[v] ? v : 'frei') : null; };
   const isOff = t => !!offReason(t);
+  const OFF_SHORT = { bft: 'Ferientag', feiertag: 'Feiertag', krank: 'Krank', urlaub: 'Urlaub', frei: 'Frei' };
+  // Hinweis für freie Tage: kein Soll, gearbeitete Zeit ist Plus
+  const offNoteHTML = (t, ist) => isOff(t) ? `<p class="offnote"><span class="offtag">${OFF_REASONS[offReason(t)]}</span> Dieser Tag zählt nicht zum Soll.${ist ? ` Deine ${fmtDur(ist)} h kommen als Plus aufs Konto.` : ' Was du trotzdem arbeitest, kommt als Plus aufs Konto.'}</p>` : '';
   const isHoliday = t => !!(state.holidayWeeks && state.holidayWeeks[keyOf(startOfWeek(t))]);
   function schoolYearStart(t) {
     const [m, d] = settings().yearStart.split('-').map(Number);
@@ -1058,7 +1068,8 @@ input::-webkit-date-and-time-value { text-align: left; }
     return n * dailySoll();
   }
   function weekBarHTML(ws, ist, day) {
-    const td = `<span class="nowrap">Heute <b>${fmtDur(day)} h</b></span> · `;
+    const off = offReason(Date.now());
+    const td = `<span class="nowrap">Heute <b>${fmtDur(day)} h</b>${off ? ` <span class="offtag">${OFF_REASONS[off]}${day ? ` · Plus ${fmtDur(day)} h` : ', kein Soll'}</span>` : ''}</span> · `;
     if (isHoliday(ws)) return `<p class="hint wbar-txt">${td}<span class="nowrap">Woche <b>${fmtDur(ist)} h</b></span> · Ferienwoche, kein Soll</p>`;
     const soll = weekSollFull(ws); if (!soll) return `<p class="hint wbar-txt">${td}<span class="nowrap">Woche <b>${fmtDur(ist)} h</b></span></p>`;
     const pct = Math.min(100, ist / soll * 100), rest = soll - ist;
@@ -1086,7 +1097,7 @@ input::-webkit-date-and-time-value { text-align: left; }
         <div class="periodnav"><button class="btn" data-nav="-1" aria-label="Voriger Tag">‹</button>
           <div class="title"><strong>${fmtDay(from)}</strong><span>${from === today ? 'Heute' : `KW ${isoWeek(from).week}`}${isHoliday(from) ? ' · Ferienwoche' : ''}${isOff(from) ? ` · ${OFF_REASONS[offReason(from)]}` : ''}</span>${nowBtn(from === today, 'Zu heute')}</div>
           <button class="btn" data-nav="1" aria-label="Nächster Tag">›</button></div>
-        ${sollHTML(s.total, from, to)}
+        ${sollHTML(s.total, from, to)}${wd > 0 && wd < 6 && !isHoliday(from) ? offNoteHTML(from, s.total) : ''}
         <div class="split"><span>Schule <b>${fmtDur(s.byPlace.schule)} h</b></span><span>Zuhause <b>${fmtDur(s.byPlace.zuhause)} h</b></span></div>
         ${azHints(from).map(t => `<p class="azwarn" style="margin-top:10px">${t}</p>`).join('')}
       </section>`;
@@ -1103,7 +1114,7 @@ input::-webkit-date-and-time-value { text-align: left; }
       const s = sumRange(from, to);
       const hol = isHoliday(from);
       const cols = [];
-      for (let i = 0; i < 7; i++) { const d = addDays(from, i); const x = sumRange(d, addDays(d, 1)); cols.push({ label: WD[new Date(d).getDay()], day: d, ...x }); }
+      for (let i = 0; i < 7; i++) { const d = addDays(from, i); const x = sumRange(d, addDays(d, 1)); cols.push({ label: WD[new Date(d).getDay()], off: !hol && isOff(d) ? OFF_SHORT[offReason(d)] : '', day: d, ...x }); }
       const days = [0, 1, 2, 3, 4].map(i => addDays(from, i));
       html += `<section class="panel">
         <div class="periodnav"><button class="btn" data-nav="-1" aria-label="Vorige Woche">‹</button>
@@ -1259,6 +1270,13 @@ input::-webkit-date-and-time-value { text-align: left; }
     $modal.querySelectorAll('[data-reason]').forEach(b => b.onclick = () => {
       state.offDays = state.offDays || {};
       state.offDays[key] = b.dataset.reason || false;
+      // Heute frei/krank: vom Stundenplan automatisch gestartete Zeit verwerfen (nicht, wenn schon gewechselt oder eine Notiz geschrieben wurde)
+      const r = state.running;
+      if (b.dataset.reason && key === keyOf(Date.now()) && r && r.auto && !r.note) {
+        state.running = null; save(); close(); render();
+        toast(`${OFF_REASONS[b.dataset.reason]}: automatisch gestartete Zeit verworfen`, 'Rückgängig', () => { if (!state.running) { state.running = r; save(); render(); } });
+        return;
+      }
       save(); close(); render();
       toast(b.dataset.reason ? `${fmtDay(t)}: ${OFF_REASONS[b.dataset.reason]}` : `${fmtDay(t)} zählt wieder zum Soll`);
     });
